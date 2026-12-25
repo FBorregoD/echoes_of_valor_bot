@@ -115,6 +115,26 @@ def _characters_by_division(sheets: dict, characters: list[dict]) -> list[tuple]
 FORMAT_FLAGS = ("text", "image")
 
 
+def _division_texts(tourney_name: str, division: str, week: int,
+                    current: list, pending: list) -> list[str]:
+    """!d as text: the week's pairings and the pending matches, one message each."""
+    header = f"**🏆 {tourney_name} · {division}** — Week {week}"
+    texts = []
+    if current:
+        lines = [header]
+        for m in current:
+            status = " ✓" if m.get('finished') else ""
+            lines.append(f"{m['player1']} vs {m['player2']}{status}")
+        texts.append("\n".join(lines))
+    if pending:
+        lines = [header] if not current else []
+        lines.append("**⏳ Pending:**")
+        for m in pending:
+            lines.append(f"Wk {m['week']}: {m['player1']} vs {m['player2']}")
+        texts.append("\n".join(lines))
+    return texts
+
+
 def _did_you_mean(player: str, known_names, command: str) -> str:
     """A '❓ Maybe you meant **A** or **B**? Try `!m A`.' line (with a leading
     newline) to append to a "not found" message, or '' if nothing is close."""
@@ -1175,38 +1195,23 @@ class TournamentCommands(commands.Cog):
                 if not current and not pending:
                     continue
 
+                # The week's pairings and the pending matches go in two
+                # messages (images or text): each is shorter to read.
                 if force_text and is_dm:
-                    # Texto directo
-                    lines = [f"**🏆 {tourney['name']} · {division_name}** — Week {t_week}"]
-                    for m in current:
-                        status = " ✓" if m.get('finished') else ""
-                        lines.append(f"{m['player1']} vs {m['player2']}{status}")
-                    if pending:
-                        lines.append("**⏳ Pending:**")
-                        for m in pending:
-                            lines.append(f"Wk {m['week']}: {m['player1']} vs {m['player2']}")
-                    await ctx.send("\n".join(lines))
+                    for text in _division_texts(tourney['name'], division_name, t_week, current, pending):
+                        await ctx.send(text)
                     sent_any = True
                 else:
-                    # Intentar imagen
                     try:
                         await send_division_image(
                             ctx.channel, tourney['name'], division_name, t_week,
-                            current, pending, builds
+                            current, pending, builds, split=True,
                         )
                         sent_any = True
                     except Exception as e:
                         logger.exception(f"division_command image render failed: {e}")
-                        # Fallback a texto
-                        lines = [f"**🏆 {tourney['name']} · {division_name}** — Week {t_week}"]
-                        for m in current:
-                            status = " ✓" if m.get('finished') else ""
-                            lines.append(f"{m['player1']} vs {m['player2']}{status}")
-                        if pending:
-                            lines.append("**⏳ Pending:**")
-                            for m in pending:
-                                lines.append(f"Wk {m['week']}: {m['player1']} vs {m['player2']}")
-                        await ctx.send("\n".join(lines))
+                        for text in _division_texts(tourney['name'], division_name, t_week, current, pending):
+                            await ctx.send(text)
                         sent_any = True
             except Exception as e:
                 logger.error(f"division_command ({tourney['name']}): {e}", exc_info=True)
