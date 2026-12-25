@@ -160,6 +160,41 @@ def normalize_name(name: str) -> str:
     return ' '.join(name.lower().split())
 
 
+def schedule_players_outside_roster(df) -> list[str]:
+    """
+    Characters in a division sheet's schedule (below SCHEDULE) that aren't in
+    the division's own player list (column C above it), in sheet order.
+
+    Catches a schedule copied from another division (MA season 4: Legatus
+    had Proconsules' pairings). Returns [] when the sheet has no player list
+    above the schedule, so a different layout is never blocked.
+    """
+    def player_cell(value) -> str:
+        text = str(value).strip() if pd.notna(value) else ""
+        return text if " - " in text else ""
+
+    roster, outsiders, seen = set(), [], set()
+    in_schedule = False
+    for idx in range(len(df)):
+        first = str(df.iat[idx, 0]).strip() if pd.notna(df.iat[idx, 0]) else ""
+        if first.upper() == "SCHEDULE" or first.startswith("Week"):
+            in_schedule = True
+        if df.shape[1] < 4:
+            break
+        if not in_schedule:
+            name = player_cell(df.iat[idx, 2])
+            if name:
+                roster.add(normalize_name(name))
+            continue
+        for col in (2, 3):
+            name = player_cell(df.iat[idx, col])
+            key = normalize_name(name)
+            if name and key not in roster and key not in seen:
+                seen.add(key)
+                outsiders.append(name)
+    return outsiders if roster else []
+
+
 def is_division_sheet(df) -> bool:
     """
     Return True only if the sheet is a real division sheet.

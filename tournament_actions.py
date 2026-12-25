@@ -22,6 +22,7 @@ from match_utils import (
     split_message,
     normalize_name,
     is_division_sheet,
+    schedule_players_outside_roster,
     player_matches,
     format_table_messages,
     get_all_misreported_matches
@@ -98,13 +99,29 @@ def build_division_image(tourney_name: str, div_name: str, week: int,
 
 async def send_division_image(destination, tourney_name: str, div_name: str, week: int,
                                current: list, pending: list, builds: dict,
-                               week_label: str | None = None):
+                               week_label: str | None = None, split: bool = False):
+    """One image with the week's pairings and the pending matches; with
+    `split`, two (the week's pairings, then the pending and misreported
+    ones), each shorter and sized to its own rows, so easier to read."""
+    if split and current and pending:
+        await _send_division_part(destination, tourney_name, div_name, week, current, [], builds,
+                                  week_label, "pairings")
+        await _send_division_part(destination, tourney_name, div_name, week, [], pending, builds,
+                                  week_label, "pending")
+    else:
+        await _send_division_part(destination, tourney_name, div_name, week, current, pending, builds,
+                                  week_label)
+
+
+async def _send_division_part(destination, tourney_name: str, div_name: str, week: int,
+                              current: list, pending: list, builds: dict,
+                              week_label: str | None = None, part: str = ""):
     try:
         img_bytes = build_division_image(tourney_name, div_name, week, current, pending, builds,
                                          week_label=week_label)
         if img_bytes is None:
             return
-        filename = f"{div_name.lower()}_week{week}.png"
+        filename = f"{div_name.lower()}_week{week}{'_' + part if part else ''}.png"
         await destination.send(file=discord.File(io.BytesIO(img_bytes), filename=filename))
     except Exception as e:
         logger.error(f"Image render failed for {div_name}: {e}", exc_info=True)
@@ -202,12 +219,23 @@ async def run_post_divisions(
         if not thread:
             not_found.append(div_name)
             continue
+        # A schedule with characters from outside the division (e.g. copied
+        # from another tab) is never posted: the admins hear about it instead.
+        outsiders = schedule_players_outside_roster(sheets[div_name])
+        if outsiders:
+            shown = ", ".join(outsiders[:5]) + (", …" if len(outsiders) > 5 else "")
+            logger.warning(f"{tourney['name']} · {div_name}: schedule players outside the roster: {outsiders}")
+            error_list.append(
+                f"{div_name} not posted: {len(outsiders)} character(s) in its schedule aren't in "
+                f"the division's player list ({shown}). Check the sheet's SCHEDULE section."
+            )
+            continue
         try:
             current, pending = get_division_matches(sheets, div_name, week)
             if not current and not pending:
                 continue
             await send_division_image(thread, tourney['name'], div_name, week, current, pending, builds,
-                                      week_label=week_label)
+                                      week_label=week_label, split=True)
             success_count += 1
             await asyncio.sleep(0.5)
         except Exception as e:
